@@ -774,5 +774,284 @@ The directory is bound to `style-dir' and deleted afterwards."
                  "var prefix = 'MDPM-Register-UUID: ';"))
         (should (string-match-p (regexp-quote expected) content))))))
 
+(defvar my/markdown-xwidget-slot 'my/markdown-xwidget-buffer)
+(defvar my/markdown-xwidget-buffer nil)
+(defvar my/markdown-preview-xwidget-buffer nil)
+(defvar my/markdown-xwidget-display-action nil)
+(defvar markdown-live-preview-buffer nil)
+(defvar markdown-preview-mode nil)
+(defvar markdown-preview--uuid nil)
+(defvar markdown-preview--idle-timer nil)
+(defvar markdown-preview--local-client nil)
+(defvar markdown-preview-delay-time 2.0)
+(defvar my/markdown-preview-starting nil)
+(defvar xwidget-webkit-last-session-buffer nil)
+
+(defun test-readme-eval-xwidget-defuns ()
+  "Evaluate the xwidget preview helpers and defaults from README.org."
+  (dolist (name '(my/markdown-xwidget-p my/markdown-xwidget-buffer-p
+                  my/markdown-xwidget-show my/markdown-xwidget-browse-url
+                  my/markdown-xwidget-advice my/markdown-xwidget-live-advice
+                  my/markdown-preview-start-advice my/markdown-preview-refresh
+                  my/markdown-preview-stop-on-buffer-exit
+                  my/markdown-preview-close-xwidget
+                  my/markdown-live-preview-window
+                  my/markdown-xwidget-display-action))
+    (test-readme-eval-defun name))
+  (setq my/markdown-use-xwidget t))
+
+(defvar my/markdown-use-xwidget t)
+
+(defmacro test-readme-with-xwidget-buffer (var &rest body)
+  "Run BODY with VAR bound to a buffer that looks like an xwidget session."
+  (declare (indent 1))
+  `(let ((,var (generate-new-buffer " *test-xwidget*")))
+     (unwind-protect
+         (progn
+           (with-current-buffer ,var (setq major-mode 'xwidget-webkit-mode))
+           (cl-letf (((symbol-function 'xwidget-at) (lambda (_) 'session)))
+             ,@body))
+       (kill-buffer ,var))))
+
+(ert-deftest test-readme/markdown-xwidget-advice-routes-browse-url ()
+  "Previews use xwidget-webkit only when it is available."
+  (test-readme-eval-xwidget-defuns)
+  (let ((browse-url-browser-function 'browse-url-default-browser))
+    (cl-letf (((symbol-function 'my/markdown-xwidget-p) (lambda () t)))
+      (should (eq (my/markdown-xwidget-advice (lambda () browse-url-browser-function))
+                  'my/markdown-xwidget-browse-url))
+      (should (eq (my/markdown-xwidget-advice (lambda () my/markdown-xwidget-slot))
+                  'my/markdown-xwidget-buffer)))
+    (cl-letf (((symbol-function 'my/markdown-xwidget-p) (lambda () nil)))
+      (should (eq (my/markdown-xwidget-advice (lambda () browse-url-browser-function))
+                  'browse-url-default-browser)))))
+
+(ert-deftest test-readme/markdown-xwidget-p-checks-every-requirement ()
+  "xwidget previews need the option, xwidgets and a graphical display."
+  (test-readme-eval-xwidget-defuns)
+  (cl-letf (((symbol-function 'featurep)
+             (lambda (feature &rest _) (eq feature 'xwidget-internal)))
+            ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+            ((symbol-function 'require) (lambda (&rest _) 'xwidget)))
+    (let ((my/markdown-use-xwidget t))
+      (should (eq (my/markdown-xwidget-p) t)))
+    (let ((my/markdown-use-xwidget nil))
+      (should-not (my/markdown-xwidget-p)))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) nil)))
+      (should-not (my/markdown-xwidget-p)))
+    (cl-letf (((symbol-function 'featurep) (lambda (&rest _) nil)))
+      (should-not (my/markdown-xwidget-p)))))
+
+(ert-deftest test-readme/markdown-xwidget-show-reuses-session ()
+  "A live preview buffer is reloaded or navigated, not recreated."
+  (test-readme-eval-xwidget-defuns)
+  (let ((uri "file:///a.html") calls)
+    (test-readme-with-xwidget-buffer buffer
+      (cl-letf (((symbol-function 'xwidget-webkit-uri) (lambda (_) uri))
+                ((symbol-function 'xwidget-webkit-reload)
+                 (lambda () (push 'reload calls)))
+                ((symbol-function 'xwidget-webkit-goto-uri)
+                 (lambda (_session url) (push (list 'goto url) calls)))
+                ((symbol-function 'xwidget-webkit-new-session)
+                 (lambda (_url) (push 'new calls))))
+        (should (eq (my/markdown-xwidget-show "file:///a.html" buffer) buffer))
+        (should (eq (my/markdown-xwidget-show "file:///b.html" buffer) buffer))
+        ;; An in-page link adds a fragment; that is still the same page.
+        (setq uri "file:///a.html#section")
+        (my/markdown-xwidget-show "file:///a.html" buffer)
+        ;; The page has not reported its URI yet.
+        (setq uri nil)
+        (my/markdown-xwidget-show "file:///a.html" buffer)
+        (should (equal (nreverse calls)
+                       '(reload (goto "file:///b.html") reload
+                                (goto "file:///a.html"))))))))
+
+(ert-deftest test-readme/markdown-xwidget-show-ignores-other-buffers ()
+  "A live buffer that is not an xwidget session, such as eww, is not reused."
+  (test-readme-eval-xwidget-defuns)
+  (let ((eww (generate-new-buffer " *test-eww*")) created)
+    (unwind-protect
+        (cl-letf (((symbol-function 'xwidget-webkit-new-session)
+                   (lambda (url)
+                     (setq created url)
+                     (switch-to-buffer (get-buffer-create " *test-xwidget-new*"))))
+                  ((symbol-function 'xwidget-at) (lambda (_) 'session))
+                  ((symbol-function 'set-xwidget-query-on-exit-flag) #'ignore))
+          (let ((buffer (my/markdown-xwidget-show "file:///a.html" eww)))
+            (should (equal created "file:///a.html"))
+            (should-not (eq buffer eww))))
+      (kill-buffer eww)
+      (when (get-buffer " *test-xwidget-new*")
+        (kill-buffer " *test-xwidget-new*")))))
+
+(ert-deftest test-readme/markdown-xwidget-show-creates-quietly ()
+  "A new session keeps the selected window, the last-session variable and
+the kill prompt out of the user's way."
+  (test-readme-eval-xwidget-defuns)
+  (let ((origin (window-buffer))
+        (xwidget-webkit-last-session-buffer 'user-session)
+        flag)
+    (cl-letf (((symbol-function 'xwidget-webkit-new-session)
+               (lambda (_url)
+                 (setq xwidget-webkit-last-session-buffer 'preview)
+                 (switch-to-buffer (get-buffer-create " *test-xwidget-new*"))))
+              ((symbol-function 'xwidget-at) (lambda (_) 'session))
+              ((symbol-function 'set-xwidget-query-on-exit-flag)
+               (lambda (xwidget value) (setq flag (list xwidget value)))))
+      (unwind-protect
+          (let ((buffer (my/markdown-xwidget-show "file:///a.html" nil)))
+            (should (equal (buffer-name buffer) " *test-xwidget-new*"))
+            (should (eq (window-buffer) origin))
+            (should (eq xwidget-webkit-last-session-buffer 'user-session))
+            (should (equal flag '(session nil))))
+        (when (get-buffer " *test-xwidget-new*")
+          (kill-buffer " *test-xwidget-new*"))))))
+
+(ert-deftest test-readme/markdown-xwidget-browse-url-keeps-separate-buffers ()
+  "One-shot and live previews keep their own buffers and never open a frame."
+  (test-readme-eval-xwidget-defuns)
+  (let (shown displayed)
+    (cl-letf (((symbol-function 'my/markdown-xwidget-show)
+               (lambda (url buffer)
+                 (push (list url buffer) shown)
+                 'new-buffer))
+              ((symbol-function 'display-buffer)
+               (lambda (buffer action) (setq displayed (list buffer action)))))
+      (let ((my/markdown-xwidget-buffer 'oneshot)
+            (my/markdown-preview-xwidget-buffer 'live)
+            (my/markdown-xwidget-slot 'my/markdown-preview-xwidget-buffer))
+        (my/markdown-xwidget-browse-url "http://localhost:9000/?uuid=1")
+        (should (equal (car shown) '("http://localhost:9000/?uuid=1" live)))
+        (should (eq my/markdown-preview-xwidget-buffer 'new-buffer))
+        (should (eq my/markdown-xwidget-buffer 'oneshot))
+        (should (eq (car displayed) 'new-buffer))
+        (should (equal (cadr displayed) my/markdown-xwidget-display-action)))
+      (should-not (memq 'display-buffer-pop-up-frame
+                        (car my/markdown-xwidget-display-action)))
+      (should (equal (alist-get 'inhibit-same-window
+                                (cdr my/markdown-xwidget-display-action))
+                     t)))))
+
+(ert-deftest test-readme/markdown-xwidget-browse-url-converts-paths ()
+  "A bare file name, as `markdown-preview-auto-open' file gives, becomes a URL."
+  (test-readme-eval-xwidget-defuns)
+  (let (urls)
+    (cl-letf (((symbol-function 'my/markdown-xwidget-show)
+               (lambda (url _buffer) (push url urls) nil))
+              ((symbol-function 'display-buffer) #'ignore))
+      (let ((my/markdown-xwidget-slot 'my/markdown-xwidget-buffer))
+        (my/markdown-xwidget-browse-url "/tmp/a b.html")
+        (my/markdown-xwidget-browse-url "https://example.org/")))
+    (should (equal (nreverse urls)
+                   '("file:///tmp/a%20b.html" "https://example.org/")))))
+
+(ert-deftest test-readme/markdown-xwidget-live-opens-once-after-start ()
+  "Open only after startup, without a callback that can reopen a closed preview."
+  (test-readme-eval-xwidget-defuns)
+  (with-temp-buffer
+    (let (events)
+      (cl-letf (((symbol-function 'my/markdown-xwidget-p) (lambda () t))
+                ((symbol-function 'markdown-preview--stop-idle-timer) #'ignore)
+                ((symbol-function 'run-with-idle-timer) #'ignore)
+                ((symbol-function 'markdown-preview--open-browser-preview)
+                 (lambda ()
+                   (my/markdown-xwidget-live-advice
+                    (lambda ()
+                      (push (list my/markdown-xwidget-slot browse-url-browser-function)
+                            events))))))
+        (my/markdown-preview-start-advice
+         (lambda ()
+           (markdown-preview--open-browser-preview)
+           (push 'servers-ready events)))
+        (should (equal (nreverse events)
+                       '(servers-ready
+                         (my/markdown-preview-xwidget-buffer
+                          my/markdown-xwidget-browse-url)))))))
+  (cl-letf (((symbol-function 'my/markdown-xwidget-p) (lambda () nil)))
+    (should (equal (my/markdown-xwidget-live-advice (lambda (&rest args) args) 1)
+                   '(1)))))
+
+(ert-deftest test-readme/markdown-preview-timers-belong-to-source-buffers ()
+  "Stopping one document cancels only its timer; the other still sends its UUID."
+  (test-readme-eval-xwidget-defuns)
+  (let ((a (generate-new-buffer " *test-md-a*"))
+        (b (generate-new-buffer " *test-md-b*"))
+        timer-a timer-b sent canceled)
+    (unwind-protect
+        (cl-letf (((symbol-function 'markdown-preview--stop-idle-timer)
+                   (lambda ()
+                     (when markdown-preview--idle-timer
+                       (push markdown-preview--idle-timer canceled))))
+                  ((symbol-function 'markdown-preview--open-browser-preview) #'ignore)
+                  ((symbol-function 'run-with-idle-timer)
+                   (lambda (_delay _repeat fn source) (cons fn source)))
+                  ((symbol-function 'websocket-openp) (lambda (_) t))
+                  ((symbol-function 'markdown-preview--send-preview)
+                   (lambda (uuid) (push (cons (current-buffer) uuid) sent)))
+                  ((symbol-function 'markdown-preview-mode)
+                   (lambda (_disable)
+                     (setq markdown-preview-mode nil)
+                     (markdown-preview--stop-idle-timer))))
+          (dolist (buffer (list a b))
+            (with-current-buffer buffer
+              (insert "# Preview")
+              (setq-local markdown-preview-mode t)
+              (setq-local markdown-preview--uuid (buffer-name))
+              (my/markdown-preview-start-advice #'ignore)))
+          (setq timer-a (buffer-local-value 'markdown-preview--idle-timer a)
+                timer-b (buffer-local-value 'markdown-preview--idle-timer b))
+          (with-current-buffer a
+            (my/markdown-preview-stop-on-buffer-exit))
+          (should (equal canceled (list timer-a)))
+          (funcall (car timer-a) (cdr timer-a))
+          (funcall (car timer-b) (cdr timer-b))
+          (should (equal sent (list (cons b (buffer-name b)))))
+          (with-current-buffer b (my/markdown-preview-stop-on-buffer-exit)))
+      (kill-buffer a)
+      (kill-buffer b))))
+
+(ert-deftest test-readme/markdown-preview-closes-xwidget-when-off ()
+  "Turning `markdown-preview-mode' off kills its xwidget preview."
+  (test-readme-eval-xwidget-defuns)
+  (let ((preview (generate-new-buffer " *test-preview*")))
+    (with-temp-buffer
+      (setq-local my/markdown-preview-xwidget-buffer preview)
+      (let ((markdown-preview-mode t))
+        (my/markdown-preview-close-xwidget)
+        (should (buffer-live-p preview)))
+      (let ((markdown-preview-mode nil))
+        (my/markdown-preview-close-xwidget)
+        (should-not (buffer-live-p preview))
+        (should-not my/markdown-preview-xwidget-buffer)))))
+
+(ert-deftest test-readme/markdown-live-preview-window-falls-back-to-eww ()
+  "Without xwidgets, live preview keeps using eww; with them it uses a file URL."
+  (test-readme-eval-xwidget-defuns)
+  (let (shown)
+    (cl-letf (((symbol-function 'markdown-live-preview-window-eww)
+               (lambda (file) (list 'eww file)))
+              ((symbol-function 'my/markdown-xwidget-show)
+               (lambda (url buffer) (setq shown (list url buffer)) 'xw)))
+      (cl-letf (((symbol-function 'my/markdown-xwidget-p) (lambda () nil)))
+        (should (equal (my/markdown-live-preview-window "/tmp/a.html")
+                       '(eww "/tmp/a.html"))))
+      (cl-letf (((symbol-function 'my/markdown-xwidget-p) (lambda () t)))
+        (let ((markdown-live-preview-buffer 'old))
+          (should (eq (my/markdown-live-preview-window "/tmp/a b.html") 'xw))
+          (should (equal shown '("file:///tmp/a%20b.html" old))))))))
+
+(ert-deftest test-readme/markdown-xwidget-previews-are-wired ()
+  "Every preview entry point is routed through the xwidget helpers."
+  (with-temp-buffer
+    (insert-file-contents test-readme-file)
+    (let ((content (buffer-string)))
+      (dolist (expected
+               '("markdown-live-preview-window-function #'my/markdown-live-preview-window"
+                 "(dolist (fn '(markdown-preview markdown-export-and-preview))"
+                 "(advice-add fn :around #'my/markdown-xwidget-advice)"
+                 "(advice-add 'markdown-preview--open-browser-preview\n                :around #'my/markdown-xwidget-live-advice)"
+                 "(add-hook 'markdown-preview-mode-hook #'my/markdown-preview-close-xwidget)"))
+        (should (string-match-p (regexp-quote expected) content))))))
+
 (provide 'test-readme-structure)
 ;;; test-readme-structure.el ends here
