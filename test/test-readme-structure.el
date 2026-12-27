@@ -462,5 +462,14 @@ Blocks under COMMENT headings are excluded."
                  "(add-hook 'markdown-preview-mode-hook #'my/markdown-preview-close-xwidget)"))
         (should (string-match-p (regexp-quote expected) content))))))
 
+(ert-deftest test-readme/vterm-escape-sends-one-key ()
+  "Forward Escape without passing through Emacs's Meta prefix."
+  (test-readme-eval-defun 'my/vterm-send-escape)
+  (let (sent)
+    (cl-letf (((symbol-function 'vterm-send-key)
+               (lambda (&rest args) (push args sent))))
+      (call-interactively #'my/vterm-send-escape)
+      (should (equal sent '(("<escape>")))))))
+
 (provide 'test-readme-structure)
 ;;; test-readme-structure.el ends here
