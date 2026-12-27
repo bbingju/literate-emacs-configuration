@@ -46,6 +46,27 @@ emacs-lisp 블록이어야 tangle 시 첫 줄에 위치한다.
   (add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
 #+end_src
 
+** My own functions & macros
+
+플랫폼별 설정을 분리하는 매크로다. 아래 ELPA 설정부터 쓰이므로 가장 먼저 정의한다.
+
+#+begin_src emacs-lisp
+  (defmacro when-linux (&rest body)
+    "Execute BODY only on GNU/Linux systems."
+    (declare (indent 0))
+    `(when (eq system-type 'gnu/linux) ,@body))
+
+  (defmacro when-windows (&rest body)
+    "Execute BODY only on Windows systems."
+    (declare (indent 0))
+    `(when (eq system-type 'windows-nt) ,@body))
+
+  (defmacro when-mac (&rest body)
+    "Execute BODY only on macOS systems."
+    (declare (indent 0))
+    `(when (eq system-type 'darwin) ,@body))
+#+end_src
+
 ** ELPA configuration
 
 #+begin_src emacs-lisp
@@ -57,7 +78,7 @@ emacs-lisp 블록이어야 tangle 시 첫 줄에 위치한다.
   ;; GPG signature check disabled on Windows: available gpg
   ;; (Git-for-Windows / MSYS2) mangles the --homedir Windows path.
   ;; HTTPS (GnuTLS) already secures the package download.
-  (when (eq system-type 'windows-nt)
+  (when-windows
     (setq package-check-signature nil))
   (unless package--initialized (package-initialize t))
 #+end_src
@@ -78,33 +99,14 @@ emacs-lisp 블록이어야 tangle 시 첫 줄에 위치한다.
   (setq use-package-always-ensure t)
 #+end_src
 
-** My own fuctions & macros
-
-#+begin_src emacs-lisp
-  (defmacro when-linux (&rest body)
-    "Execute BODY only on GNU/Linux systems."
-    `(when (eq system-type 'gnu/linux) ,@body))
-
-  (defmacro when-windows (&rest body)
-    "Execute BODY only on Windows systems."
-    `(when (eq system-type 'windows-nt) ,@body))
-
-  (defmacro when-mac (&rest body)
-    "Execute BODY only on macOS systems."
-    `(when (eq system-type 'darwin) ,@body))
-#+end_src
-
 ** Dropbox Path Configuration
 
 Dropbox 경로를 한 곳에서 관리한다. 플랫폼에 따라 기본 경로가 다를 수 있으므로 필요 시 =my/dropbox-path= 변수를 변경하면 된다.
 
 #+begin_src emacs-lisp
   (defvar my/dropbox-path
-    (cond
-     ((eq system-type 'windows-nt)
-      (or (getenv "DROPBOX_PATH")
-          (expand-file-name "~/Dropbox")))
-     (t (expand-file-name "~/Dropbox")))
+    (or (when-windows (getenv "DROPBOX_PATH"))
+        (expand-file-name "~/Dropbox"))
     "Base path to Dropbox directory.
 On Windows, you can set DROPBOX_PATH environment variable to override.")
 
@@ -127,7 +129,6 @@ GUI 모드나 맥 환경에서 emacs를 실행하면 설정되어 있던 =PATH= 
   (use-package exec-path-from-shell
     :if (or (memq window-system '(darwin mac ns x))
             (daemonp))
-    :ensure t
     :config
     (exec-path-from-shell-initialize))
 #+end_src
@@ -144,19 +145,21 @@ I need this configuration.
     (set-default-coding-systems 'utf-8)
     (global-set-key (kbd "S-SPC") 'toggle-input-method))
 
-  (when-windows (set-file-name-coding-system 'euc-kr)
-                (setq default-input-method "korean-hangul")
-                (global-set-key (kbd "S-SPC") 'toggle-input-method)
-                (global-set-key (kbd "<Hangul>") 'toggle-input-method)
-                (global-set-key (kbd "<Hangul_Hanja>") 'hangul-to-hanja-conversion))
+  (when-windows
+    (set-file-name-coding-system 'euc-kr)
+    (setq default-input-method "korean-hangul")
+    (global-set-key (kbd "S-SPC") 'toggle-input-method)
+    (global-set-key (kbd "<Hangul>") 'toggle-input-method)
+    (global-set-key (kbd "<Hangul_Hanja>") 'hangul-to-hanja-conversion))
 #+end_src
 
 MacOS 일 경우, 파일시스템에서 한글이 제대로 나오게 하기 위해서 아래와 같이 설정한다.
 
 #+begin_src emacs-lisp
-  (when-mac (require 'ucs-normalize)
-            (set-file-name-coding-system 'utf-8-hfs)
-            (setq default-process-coding-system '(utf-8-hfs . utf-8-hfs)))
+  (when-mac
+    (require 'ucs-normalize)
+    (set-file-name-coding-system 'utf-8-hfs)
+    (setq default-process-coding-system '(utf-8-hfs . utf-8-hfs)))
 #+end_src
 
 ** File-related tweaks
@@ -200,7 +203,7 @@ If the file =~/.emacs.d/.custom.el= exist, load it.
 
 ** Default External Browser
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (pcase system-type
     ('windows-nt
      (setq browse-url-browser-function 'browse-url-default-windows-browser))
@@ -220,9 +223,9 @@ If the file =~/.emacs.d/.custom.el= exist, load it.
 
 Windows에서는 MSYS2 bash를 기본 셸로 사용한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   ;; PATH is set in early-init.el
-  (when (eq system-type 'windows-nt)
+  (when-windows
     (setenv "MSYSTEM" "UCRT64")
     (setenv "CHERE_INVOKING" "1")
     (setq explicit-shell-file-name "C:/msys64/usr/bin/bash.exe")
@@ -232,17 +235,17 @@ Windows에서는 MSYS2 bash를 기본 셸로 사용한다.
 
 ** Search and Selection Interface
 
-Helm이 유지보수되지 않는 것 같아 다른 대안을 써볼 계획이다. 우선 minibufer completion system으로 [[https://github.com/minad/vertico][vertico.el]]을 사용한다.
+Helm이 유지보수되지 않는 것 같아 다른 대안을 써볼 계획이다. 우선 minibuffer completion system으로 [[https://github.com/minad/vertico][vertico.el]]을 사용한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package vertico
     :init
     (vertico-mode))
 #+end_src
 
-completion 시스템 이용 시 찾고하 하는 아이템의 이름을 처음부터 입력하지 않아도 되게 [[https://github.com/oantolin/orderless][Orderless]]를 사용한다.
+completion 시스템 이용 시 찾고자 하는 아이템의 이름을 처음부터 입력하지 않아도 되게 [[https://github.com/oantolin/orderless][Orderless]]를 사용한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package orderless
     :custom
     (completion-styles '(orderless basic)))
@@ -250,7 +253,7 @@ completion 시스템 이용 시 찾고하 하는 아이템의 이름을 처음�
 
 [[https://github.com/minad/consult][consult.el]]도 사용한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package consult
     :bind
     (("C-x b" . consult-buffer)
@@ -259,7 +262,7 @@ completion 시스템 이용 시 찾고하 하는 아이템의 이름을 처음�
 
 minibuffer completion이 작동 중일 때 남은 영역에 추가 정보를 표시하게 하기 위해 [[https://github.com/minad/marginalia][marginalia.el]]을 사용한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (defun my/seconds-to-string-filter-legacy-args (args)
     "Pass only the DELAY argument in ARGS to legacy `seconds-to-string'."
     (list (car args)))
@@ -290,7 +293,7 @@ minibuffer completion이 작동 중일 때 남은 영역에 추가 정보를 표
 #+end_src
 
 ** Tramp
-#+begin_src elisp
+#+begin_src emacs-lisp
   ;; The inline ssh method is a good default for source files.  Keep
   ;; TRAMP's platform-specific shell and transfer-command defaults.
   (setq tramp-default-method "ssh")
@@ -357,7 +360,7 @@ Hide =tool-bar= and =scroll-bar=.
         initial-scratch-message nil)
 #+end_src
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package beacon
     :config
     (beacon-mode 1)
@@ -369,7 +372,7 @@ Hide =tool-bar= and =scroll-bar=.
           beacon-blink-when-point-moves-vertically 10))
 #+end_src
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package dimmer
     :config
     (setq dimmer-fraction 0.4)
@@ -378,7 +381,7 @@ Hide =tool-bar= and =scroll-bar=.
     (dimmer-mode t))
 #+end_src
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (global-hl-line-mode 1)
 #+end_src
 
@@ -405,7 +408,7 @@ Hide =tool-bar= and =scroll-bar=.
 
 아이콘 폰트를 쓰기 위해서는 [[https://github.com/rainstormstudio/nerd-icons.el][nerd-icons]]을 설치해야 한다. ~M-x nerd-icons-install-fonts~ 명령으로 설치하면 된다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package doom-modeline
     :hook (after-init . doom-modeline-mode)
     :config
@@ -479,13 +482,34 @@ Hide =tool-bar= and =scroll-bar=.
     :hook (prog-mode text-mode conf-mode))
 #+end_src
 
-
 * Org Mode
 
-Agenda는 업무와 개인 프로젝트를 분리한다. =C-c a SPC= 는 기존 업무 파일과
-Redmine 이슈를 표시하고, =C-c a p= 는 =personal-projects.org= 의 일정과 미완료
-작업만 표시한다. 개인 파일에서 =C-c [= 를 실행하면 전역 업무 목록에 섞일 수
-있으므로 별도로 추가하지 않는다.
+** General
+
+#+begin_src emacs-lisp
+  (setq org-return-follow-link t
+        org-startup-indented t)
+
+  (setq org-todo-keywords
+        '((sequence "TODO(t)" "NEXT(n)" "|" "DONE(d)")
+          (sequence "WAIT(w@/!)" "HOLD(h@/!)" "|" "CANCELED(c@/!)")))
+#+end_src
+
+=org-todo= 등으로 상태나 일정을 바꾸면 열려 있는 Org 버퍼를 모두 저장한다.
+
+#+begin_src emacs-lisp
+  (defmacro func-ignore (fnc)
+    "Return function that ignore its arguments and invokes FNC"
+    `(lambda (&rest _rest)
+       (funcall ,fnc)))
+
+  (advice-add 'org-deadline :after (func-ignore #'org-save-all-org-buffers))
+  (advice-add 'org-schedule :after (func-ignore #'org-save-all-org-buffers))
+  (advice-add 'org-store-log-note :after (func-ignore #'org-save-all-org-buffers))
+  (advice-add 'org-todo :after (func-ignore #'org-save-all-org-buffers))
+#+end_src
+
+** Babel
 
 #+begin_src emacs-lisp
   (use-package ob-http)
@@ -497,24 +521,8 @@ Redmine 이슈를 표시하고, =C-c a p= 는 =personal-projects.org= 의 일정
     (when (file-executable-p "/opt/google/chrome/chrome")
       (setenv "PUPPETEER_EXECUTABLE_PATH" "/opt/google/chrome/chrome")
       (setenv "PUPPETEER_ARGS" "--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage")))
-#+end_src
 
-#+begin_src emacs-lisp
-  (defface org-block-begin-line
-    '((t (:underline "#A7A6AA" :foreground "#008ED1" :background "#EAEAFF")))
-    "Face used for the line delimiting the begin of source blocks.")
-
-  (defface org-block-background
-    '((t (:background "#FFFFEA")))
-    "Face used for the source block background.")
-
-  (defface org-block-end-line
-    '((t (:overline "#A7A6AA" :foreground "#008ED1" :background "#EAEAFF")))
-    "Face used for the line delimiting the end of source blocks.")
-
-  (setq org-return-follow-link t
-        org-startup-indented 't
-        org-ditaa-jar-path (expand-file-name "ditaa.jar" user-emacs-directory))
+  (setq org-ditaa-jar-path (expand-file-name "ditaa.jar" user-emacs-directory))
 
   (org-babel-do-load-languages 'org-babel-load-languages '((shell . t)
                                                            (python . t)
@@ -523,129 +531,6 @@ Redmine 이슈를 표시하고, =C-c a p= 는 =personal-projects.org= 의 일정
                                                            (emacs-lisp . t)
                                                            (http . t)
                                                            (rust . t)))
-
-  (defvar my/org-work-agenda-files nil
-    "Org files shown in the work agenda.")
-
-  (defvar my/org-personal-agenda-files nil
-    "Org files shown in the personal agenda.")
-
-  (setq my/org-work-agenda-files
-        (list (my/org-expand "inbox.org")
-              (my/org-expand "work.org")
-              (my/org-expand "projects.org")
-              (my/org-expand "issues.org")
-              (my/org-expand "repeaters.org"))
-        my/org-personal-agenda-files
-        (list (my/org-expand "personal-projects.org")))
-
-  ;; Keep the default agenda work-only.  Personal files are bound only
-  ;; while running the dedicated custom agenda below.
-  (setq org-agenda-files (copy-sequence my/org-work-agenda-files))
-
-  (setq org-refile-targets
-        `((,(my/org-expand "todo.org") :maxlevel . 3)
-          (,(my/org-expand "projects.org") :maxlevel . 2)))
-
-  (setq org-refile-use-outline-path 'file)
-  (setq org-outline-path-complete-in-steps nil)
-  (setq org-refile-allow-creating-parent-nodes 'confirm)
-
-  (setq org-todo-keywords
-        '((sequence "TODO(t)" "NEXT(n)" "|" "DONE(d)")
-          (sequence "WAIT(w@/!)" "HOLD(h@/!)" "|" "CANCELED(c@/!)")))
-
-  ;; Completed entries remain in their source files for history, but should
-  ;; not reappear in agenda views through old planning timestamps.
-  (setq org-agenda-skip-deadline-if-done t
-        org-agenda-skip-scheduled-if-done t
-        org-agenda-skip-timestamp-if-done t)
-
-  (setq org-capture-templates
-        `(("t" "📥 Todo" entry (file+headline ,(my/org-expand "inbox.org") "Todos")
-           "* TODO %?\n  %i\n  %a")
-          ("b" "📑 Bookmark" entry (file ,(my/org-expand "bookmarks.org"))
-           "* [[%^{링크 URL}][%^{링크 이름}]] %^g\n  %i\n" :prepend t)
-          ("r" "To Read Item" entry (file+headline ,(my/org-expand "inbox.org") "To Read Items")
-           "* %?\n  %T" :prepend t)))
-
-  (setq org-agenda-custom-commands
-        `((" " "Work agenda"
-           ((agenda ""
-                    ((org-agenda-span 'day)))
-            (todo "TODO"
-                  ((org-agenda-overriding-header "Unscheduled tasks")
-                   (org-agenda-files (list ,(my/org-expand "inbox.org")))
-                   (org-agenda-skip-function '(org-agenda-skip-entry-if 'scheduled 'deadline))))
-            (todo "TODO"
-                  ((org-agenda-overriding-header "Unscheduled projects tasks")
-                   (org-agenda-files (list ,(my/org-expand "projects.org")))
-                   (org-agenda-skip-function '(org-agenda-skip-entry-if 'scheduled 'deadline))))
-            (alltodo ""
-                     ((org-agenda-overriding-header "Issues")
-                      (org-agenda-files (list ,(my/org-expand "issues.org")))))
-            (alltodo ""
-                  ((org-agenda-overriding-header "Redmine 할당 이슈")
-                   (org-agenda-files
-                    (when (file-exists-p redmine-org-file)
-                      (list redmine-org-file)))))))
-          ("p" "Personal agenda"
-           ((agenda ""
-                    ((org-agenda-overriding-header "Personal schedule")
-                     (org-agenda-files my/org-personal-agenda-files)
-                     (org-agenda-span 'day)))
-            (todo "TODO"
-                  ((org-agenda-overriding-header
-                    "Unscheduled personal tasks")
-                   (org-agenda-files my/org-personal-agenda-files)
-                   (org-agenda-skip-function
-                    '(org-agenda-skip-entry-if
-                      'scheduled 'deadline))))))))
-
-  (global-set-key (kbd "C-c c") #'org-capture)
-  (global-set-key (kbd "C-c a") #'org-agenda)
-
-  (defmacro func-ignore (fnc)
-    "Return function that ignore its arguments and invokes FNC"
-    `(lambda (&rest _rest)
-       (funcall ,fnc)))
-
-  (advice-add 'org-deadline :after (func-ignore #'org-save-all-org-buffers))
-  (advice-add 'org-schedule :after (func-ignore #'org-save-all-org-buffers))
-  (advice-add 'org-store-log-note :after (func-ignore #'org-save-all-org-buffers))
-  (advice-add 'org-todo :after (func-ignore #'org-save-all-org-buffers))
-
-  (require 'color)
-
-  ;; Set org-block background color only when frame exists
-  (defun my/set-org-block-background ()
-    "Set org-block background color, only when default face has a valid background."
-    (when (display-graphic-p)
-      (let ((bg (face-attribute 'default :background)))
-        (when (and bg (not (eq bg 'unspecified)))
-          (set-face-attribute 'org-block nil :background
-                              (color-darken-name bg 3))))))
-
-  ;; Apply immediately if frame exists, otherwise wait for frame creation
-  (if (daemonp)
-      (add-hook 'after-make-frame-functions
-                (lambda (frame)
-                  (with-selected-frame frame
-                    (my/set-org-block-background))))
-    (my/set-org-block-background))
-
-  (use-package org-bullets
-    :requires org
-    :hook (org-mode . (lambda () (org-bullets-mode 1))))
-#+end_src
-
-
-한글이 섞인 테이블이 삐뚤빼뚤 해지는 것을 바로잡기 위해 [[https://github.com/casouri/valign][이 패키지]]를 사용한다.
-
-#+begin_src emacs-lisp
-  (use-package valign
-      :requires org
-      :hook org-mode)
 #+end_src
 
 This json babel taken from https://isamert.net/2022/01/04/dealing-with-apis-jsons-and-databases-in-org-mode.html.
@@ -682,6 +567,151 @@ This json babel taken from https://isamert.net/2022/01/04/dealing-with-apis-json
             (unless (zerop exit-code)
               (error "node command failed with exit code %d" exit-code)))
           (buffer-string))))))
+#+end_src
+
+org-mode structure template에 python을 추가한다.
+
+#+begin_src emacs-lisp
+  (if (boundp 'org-structure-template-alist)
+      (add-to-list 'org-structure-template-alist '("p" . "src python")))
+#+end_src
+
+** Agenda & Refile
+
+Agenda는 업무와 개인 프로젝트를 분리한다. =C-c a SPC= 는 기존 업무 파일과
+Redmine 이슈를 표시하고, =C-c a p= 는 =personal-projects.org= 의 일정과 미완료
+작업만 표시한다. 개인 파일에서 =C-c [= 를 실행하면 전역 업무 목록에 섞일 수
+있으므로 별도로 추가하지 않는다.
+
+#+begin_src emacs-lisp
+  (defvar my/org-work-agenda-files nil
+    "Org files shown in the work agenda.")
+
+  (defvar my/org-personal-agenda-files nil
+    "Org files shown in the personal agenda.")
+
+  (setq my/org-work-agenda-files
+        (list (my/org-expand "inbox.org")
+              (my/org-expand "work.org")
+              (my/org-expand "projects.org")
+              (my/org-expand "issues.org")
+              (my/org-expand "repeaters.org"))
+        my/org-personal-agenda-files
+        (list (my/org-expand "personal-projects.org")))
+
+  ;; Keep the default agenda work-only.  Personal files are bound only
+  ;; while running the dedicated custom agenda below.
+  (setq org-agenda-files (copy-sequence my/org-work-agenda-files))
+
+  (setq org-refile-targets
+        `((,(my/org-expand "todo.org") :maxlevel . 3)
+          (,(my/org-expand "projects.org") :maxlevel . 2)))
+
+  (setq org-refile-use-outline-path 'file)
+  (setq org-outline-path-complete-in-steps nil)
+  (setq org-refile-allow-creating-parent-nodes 'confirm)
+
+  ;; Completed entries remain in their source files for history, but should
+  ;; not reappear in agenda views through old planning timestamps.
+  (setq org-agenda-skip-deadline-if-done t
+        org-agenda-skip-scheduled-if-done t
+        org-agenda-skip-timestamp-if-done t)
+
+  (setq org-agenda-custom-commands
+        `((" " "Work agenda"
+           ((agenda ""
+                    ((org-agenda-span 'day)))
+            (todo "TODO"
+                  ((org-agenda-overriding-header "Unscheduled tasks")
+                   (org-agenda-files (list ,(my/org-expand "inbox.org")))
+                   (org-agenda-skip-function '(org-agenda-skip-entry-if 'scheduled 'deadline))))
+            (todo "TODO"
+                  ((org-agenda-overriding-header "Unscheduled projects tasks")
+                   (org-agenda-files (list ,(my/org-expand "projects.org")))
+                   (org-agenda-skip-function '(org-agenda-skip-entry-if 'scheduled 'deadline))))
+            (alltodo ""
+                     ((org-agenda-overriding-header "Issues")
+                      (org-agenda-files (list ,(my/org-expand "issues.org")))))
+            (alltodo ""
+                  ((org-agenda-overriding-header "Redmine 할당 이슈")
+                   (org-agenda-files
+                    (when (file-exists-p redmine-org-file)
+                      (list redmine-org-file)))))))
+          ("p" "Personal agenda"
+           ((agenda ""
+                    ((org-agenda-overriding-header "Personal schedule")
+                     (org-agenda-files my/org-personal-agenda-files)
+                     (org-agenda-span 'day)))
+            (todo "TODO"
+                  ((org-agenda-overriding-header
+                    "Unscheduled personal tasks")
+                   (org-agenda-files my/org-personal-agenda-files)
+                   (org-agenda-skip-function
+                    '(org-agenda-skip-entry-if
+                      'scheduled 'deadline))))))))
+
+  (global-set-key (kbd "C-c a") #'org-agenda)
+#+end_src
+
+** Capture
+
+#+begin_src emacs-lisp
+  (setq org-capture-templates
+        `(("t" "📥 Todo" entry (file+headline ,(my/org-expand "inbox.org") "Todos")
+           "* TODO %?\n  %i\n  %a")
+          ("b" "📑 Bookmark" entry (file ,(my/org-expand "bookmarks.org"))
+           "* [[%^{링크 URL}][%^{링크 이름}]] %^g\n  %i\n" :prepend t)
+          ("r" "To Read Item" entry (file+headline ,(my/org-expand "inbox.org") "To Read Items")
+           "* %?\n  %T" :prepend t)))
+
+  (global-set-key (kbd "C-c c") #'org-capture)
+#+end_src
+
+** Appearance
+
+#+begin_src emacs-lisp
+  (defface org-block-begin-line
+    '((t (:underline "#A7A6AA" :foreground "#008ED1" :background "#EAEAFF")))
+    "Face used for the line delimiting the begin of source blocks.")
+
+  (defface org-block-background
+    '((t (:background "#FFFFEA")))
+    "Face used for the source block background.")
+
+  (defface org-block-end-line
+    '((t (:overline "#A7A6AA" :foreground "#008ED1" :background "#EAEAFF")))
+    "Face used for the line delimiting the end of source blocks.")
+
+  (require 'color)
+
+  ;; Set org-block background color only when frame exists
+  (defun my/set-org-block-background ()
+    "Set org-block background color, only when default face has a valid background."
+    (when (display-graphic-p)
+      (let ((bg (face-attribute 'default :background)))
+        (when (and bg (not (eq bg 'unspecified)))
+          (set-face-attribute 'org-block nil :background
+                              (color-darken-name bg 3))))))
+
+  ;; Apply immediately if frame exists, otherwise wait for frame creation
+  (if (daemonp)
+      (add-hook 'after-make-frame-functions
+                (lambda (frame)
+                  (with-selected-frame frame
+                    (my/set-org-block-background))))
+    (my/set-org-block-background))
+
+  (use-package org-bullets
+    :requires org
+    :hook (org-mode . (lambda () (org-bullets-mode 1))))
+#+end_src
+
+한글이 섞인 테이블이 삐뚤빼뚤 해지는 것을 바로잡기 위해 [[https://github.com/casouri/valign][이 패키지]]를 사용한다.
+
+#+begin_src emacs-lisp
+  (use-package valign
+    :requires org
+    :hook org-mode)
 #+end_src
 
 Override line-numbers-mode in org-mode.
@@ -761,17 +791,6 @@ Widen first so headings outside a narrowed region are also unfolded."
   (add-hook 'ediff-prepare-buffer-hook #'my/ediff-expand-org-buffer)
 #+end_src
 
-# ** org-roam
-
-#    #+begin_src emacs-lisp
-#      (use-package org-roam
-#        :ensure t
-#        :init (setq org-roam-v2-ack t)
-#        :config (setq org-roam-directory "~/Dropbox/org-roam"))
-     
-#      (add-hook 'after-init-hook 'org-roam-mode)
-#    #+end_src
-
 * Programming
 
 ** Tree-Sitter
@@ -786,26 +805,26 @@ grammar를 소스에서 동적 라이브러리로 빌드하므로 시스템 빌�
 
 현재 사용하는 주요 언어는 아래와 같다.
 
-#+begin_src elisp
-    (setq treesit-language-source-alist
-          '((bash "https://github.com/tree-sitter/tree-sitter-bash")
-            (c "https://github.com/tree-sitter/tree-sitter-c")
-            (cpp "https://github.com/tree-sitter/tree-sitter-cpp")
-            (cmake "https://github.com/uyha/tree-sitter-cmake")
-            (css "https://github.com/tree-sitter/tree-sitter-css")
-            (elisp "https://github.com/Wilfred/tree-sitter-elisp")
-            (go "https://github.com/tree-sitter/tree-sitter-go")
-            (html "https://github.com/tree-sitter/tree-sitter-html")
-            (javascript "https://github.com/tree-sitter/tree-sitter-javascript" "master" "src")
-            (json "https://github.com/tree-sitter/tree-sitter-json")
-            (make "https://github.com/alemuller/tree-sitter-make")
-            (dart "https://github.com/UserNobody14/tree-sitter-dart" "master" "src")
-            (python "https://github.com/tree-sitter/tree-sitter-python")
-            (rust "https://github.com/tree-sitter/tree-sitter-rust")
-            (toml "https://github.com/tree-sitter/tree-sitter-toml")
-            (tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src")
-            (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src")
-            (yaml "https://github.com/ikatyang/tree-sitter-yaml")))
+#+begin_src emacs-lisp
+  (setq treesit-language-source-alist
+        '((bash "https://github.com/tree-sitter/tree-sitter-bash")
+          (c "https://github.com/tree-sitter/tree-sitter-c")
+          (cpp "https://github.com/tree-sitter/tree-sitter-cpp")
+          (cmake "https://github.com/uyha/tree-sitter-cmake")
+          (css "https://github.com/tree-sitter/tree-sitter-css")
+          (elisp "https://github.com/Wilfred/tree-sitter-elisp")
+          (go "https://github.com/tree-sitter/tree-sitter-go")
+          (html "https://github.com/tree-sitter/tree-sitter-html")
+          (javascript "https://github.com/tree-sitter/tree-sitter-javascript" "master" "src")
+          (json "https://github.com/tree-sitter/tree-sitter-json")
+          (make "https://github.com/alemuller/tree-sitter-make")
+          (dart "https://github.com/UserNobody14/tree-sitter-dart" "master" "src")
+          (python "https://github.com/tree-sitter/tree-sitter-python")
+          (rust "https://github.com/tree-sitter/tree-sitter-rust")
+          (toml "https://github.com/tree-sitter/tree-sitter-toml")
+          (tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src")
+          (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src")
+          (yaml "https://github.com/ikatyang/tree-sitter-yaml")))
 #+end_src
 
 ielm에서 ~(mapc #'treesit-install-language-grammar (mapcar #'car treesit-language-source-alist))~ 와 같은 명령으로 이 목록에 있는 모듈들을 한번에 설치할 수 있다.
@@ -831,7 +850,7 @@ ielm에서 ~(mapc #'treesit-install-language-grammar (mapcar #'car treesit-langu
 TRAMP 프로젝트에서는 language server를 원격 호스트에서 실행한다. 로컬에서
 찾은 절대 경로를 원격에 전달하지 않고, 원격의 ~PATH~ 에서 실행 파일을 찾는다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (defun my/eglot-remote-project-p (project)
     "Return non-nil when PROJECT is accessed through TRAMP."
     (file-remote-p (project-root project)))
@@ -931,70 +950,6 @@ This is an awesome plugin as git client.
     :bind ("C-x g" . magit-status))
 #+end_src
 
-** CMake
-#+begin_src elisp
-  ;; First ensure cmake-mode is available for its documentation functions
-  (use-package cmake-mode
-    :ensure t
-    :commands (cmake-help-command
-               cmake-help-module
-               cmake-help-variable
-               cmake-help-property))
-
-  (defun my/cmake-describe-thing-at-point ()
-    "Describe the CMake command, variable, module, or property at point."
-    (interactive)
-    (let ((thing (thing-at-point 'symbol t)))
-      (when thing
-        (cond
-         ((string-prefix-p "CMAKE_" (upcase thing))
-          (cmake-help-variable thing))
-         ((string-match-p "^[A-Z_]+$" thing)
-          (cmake-help-variable thing))
-         (t (cmake-help-command thing))))))
-
-  ;; Setup for cmake-ts-mode (Tree-sitter based)
-  (defun my/cmake-ts-mode-setup ()
-    "Set up cmake-ts-mode with documentation features."
-    ;; Enable eldoc for inline help
-    (eldoc-mode 1)
-
-    ;; Set up key bindings for documentation
-    (local-set-key (kbd "C-c h") #'cmake-help-command)
-    (local-set-key (kbd "C-c m") #'cmake-help-module)
-    (local-set-key (kbd "C-c v") #'cmake-help-variable)
-    ;; Use C-c r instead of C-c p to avoid conflict with projectile
-    (local-set-key (kbd "C-c r") #'cmake-help-property)
-    (local-set-key (kbd "C-h f") #'my/cmake-describe-thing-at-point)
-    (local-set-key (kbd "C-c C-d") #'my/cmake-browse-documentation)
-    (local-set-key (kbd "C-c C-s") #'my/cmake-search-documentation))
-
-
-  ;; Function to open CMake documentation in browser
-  (defun my/cmake-browse-documentation (command)
-    "Open CMake documentation for COMMAND in a browser."
-    (interactive (list (read-string "CMake command: " 
-                                    (thing-at-point 'symbol t))))
-    (let ((url (format "https://cmake.org/cmake/help/latest/command/%s.html" 
-                       (downcase command))))
-      (browse-url url)))
-
-  ;; Quick search in CMake documentation
-  (defun my/cmake-search-documentation ()
-    "Search CMake documentation online."
-    (interactive)
-    (let ((query (read-string "Search CMake docs: ")))
-      (browse-url (format "https://cmake.org/cmake/help/latest/search.html?q=%s" 
-                          (url-hexify-string query)))))
-
-  ;; Hook for cmake-ts-mode
-  (add-hook 'cmake-ts-mode-hook #'my/cmake-ts-mode-setup)
-
-  ;; Make sure cmake-ts-mode is used for cmake files
-  (add-to-list 'auto-mode-alist '("CMakeLists\\.txt\\'" . cmake-ts-mode))
-  (add-to-list 'auto-mode-alist '("\\.cmake\\'" . cmake-ts-mode))
-#+end_src
-
 ** A hook for compilation buffer using ansi-color
 
 [[https://emacs.stackexchange.com/questions/8135/why-does-compilation-buffer-show-control-characters]["Why does *compilation* buffer show control characters?"]] 참조함.
@@ -1045,7 +1000,6 @@ Shell 버퍼에서 ANSI 색상 코드와 진행 표시줄이 깨지지 않도록
 
 #+begin_src emacs-lisp
   (use-package bash-completion
-    :ensure t
     :config
     (bash-completion-setup))
 #+end_src
@@ -1054,14 +1008,12 @@ Shell 버퍼에서 ANSI 색상 코드와 진행 표시줄이 깨지지 않도록
 
 #+begin_src emacs-lisp
   (use-package editorconfig
-    :ensure t
     :config (editorconfig-mode 1))
 #+end_src
 
 ** diff-hl
 #+begin_src emacs-lisp
   (use-package diff-hl
-    :ensure t
     :init
     ;; Remote VC queries are synchronous and can block other TRAMP work.
     (setq diff-hl-disable-on-remote t)
@@ -1091,48 +1043,104 @@ Shell 버퍼에서 ANSI 색상 코드와 진행 표시줄이 깨지지 않도록
     :config (yas-global-mode 1))
 
   (use-package yasnippet-snippets
-    :ensure t
     :after yasnippet)
 #+end_src
-
 
 ** Eldoc
 
 #+begin_src emacs-lisp
   (use-package eldoc
     :hook (emacs-lisp-mode ielm-mode rust-mode rust-ts-mode))
-#+end_src
 
-#+begin_src emacs-lisp
   (setq eldoc-echo-area-prefer-doc-buffer t)
 #+end_src
 
+** CMake
+#+begin_src emacs-lisp
+  ;; First ensure cmake-mode is available for its documentation functions
+  (use-package cmake-mode
+    :commands (cmake-help-command
+               cmake-help-module
+               cmake-help-variable
+               cmake-help-property))
+
+  (defun my/cmake-describe-thing-at-point ()
+    "Describe the CMake command, variable, module, or property at point."
+    (interactive)
+    (let ((thing (thing-at-point 'symbol t)))
+      (when thing
+        (cond
+         ((string-prefix-p "CMAKE_" (upcase thing))
+          (cmake-help-variable thing))
+         ((string-match-p "^[A-Z_]+$" thing)
+          (cmake-help-variable thing))
+         (t (cmake-help-command thing))))))
+
+  ;; Setup for cmake-ts-mode (Tree-sitter based)
+  (defun my/cmake-ts-mode-setup ()
+    "Set up cmake-ts-mode with documentation features."
+    ;; Enable eldoc for inline help
+    (eldoc-mode 1)
+
+    ;; Set up key bindings for documentation
+    (local-set-key (kbd "C-c h") #'cmake-help-command)
+    (local-set-key (kbd "C-c m") #'cmake-help-module)
+    (local-set-key (kbd "C-c v") #'cmake-help-variable)
+    ;; Use C-c r instead of C-c p to avoid conflict with projectile
+    (local-set-key (kbd "C-c r") #'cmake-help-property)
+    (local-set-key (kbd "C-h f") #'my/cmake-describe-thing-at-point)
+    (local-set-key (kbd "C-c C-d") #'my/cmake-browse-documentation)
+    (local-set-key (kbd "C-c C-s") #'my/cmake-search-documentation))
+
+  ;; Function to open CMake documentation in browser
+  (defun my/cmake-browse-documentation (command)
+    "Open CMake documentation for COMMAND in a browser."
+    (interactive (list (read-string "CMake command: "
+                                    (thing-at-point 'symbol t))))
+    (let ((url (format "https://cmake.org/cmake/help/latest/command/%s.html"
+                       (downcase command))))
+      (browse-url url)))
+
+  ;; Quick search in CMake documentation
+  (defun my/cmake-search-documentation ()
+    "Search CMake documentation online."
+    (interactive)
+    (let ((query (read-string "Search CMake docs: ")))
+      (browse-url (format "https://cmake.org/cmake/help/latest/search.html?q=%s"
+                          (url-hexify-string query)))))
+
+  ;; Hook for cmake-ts-mode
+  (add-hook 'cmake-ts-mode-hook #'my/cmake-ts-mode-setup)
+
+  ;; Make sure cmake-ts-mode is used for cmake files
+  (add-to-list 'auto-mode-alist '("CMakeLists\\.txt\\'" . cmake-ts-mode))
+  (add-to-list 'auto-mode-alist '("\\.cmake\\'" . cmake-ts-mode))
+#+end_src
 
 ** C/C++
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package my-c-ts-mode
     :ensure nil
     :hook ((c-ts-mode c++-ts-mode) . my/c-ts-mode-setup))
 #+end_src
 
-프로젝트에 `.clang-format` 파일이 있을 경우 자동으로 해당 설정을 따르도록 구성한다.
+프로젝트에 =.clang-format= 파일이 있을 경우 자동으로 해당 설정을 따르도록 구성한다.
 
 #+begin_src emacs-lisp
   (use-package clang-format
-    :ensure t
     :commands (clang-format-buffer clang-format-region))
   ;; Note: Format-on-save is available via my-c-ts-mode.el
   ;; Use M-x my/toggle-c-ts-format-on-save to enable/disable it
 #+end_src
 
-`c-ts-mode`/`c++-ts-mode` 버퍼를 열 때마다 `default-directory` 기준으로 상위 디렉터리를 탐색해 `.clang-format` 을 찾고, 그 값(TabWidth, IndentWidth, UseTab, ColumnLimit)을 Emacs 변수(tab-width, c-basic-offset, c-ts-mode-indent-offset, indent-tabs-mode, fill-column)에 자동으로 반영한다. 파일이 없으면 기본값(8-space tab)을 유지한다. `BasedOnStyle` 상속은 해석하지 않는다.
+=c-ts-mode= / =c++-ts-mode= 버퍼를 열 때마다 =default-directory= 기준으로 상위 디렉터리를 탐색해 =.clang-format= 을 찾고, 그 값(TabWidth, IndentWidth, UseTab, ColumnLimit)을 Emacs 변수(tab-width, c-basic-offset, c-ts-mode-indent-offset, indent-tabs-mode, fill-column)에 자동으로 반영한다. 파일이 없으면 기본값(8-space tab)을 유지한다. =BasedOnStyle= 상속은 해석하지 않는다.
 
-같은 매핑을 `.dir-locals.el` 로 영구히 남기려면 =M-x my/clang-format-write-dir-locals= 로 프로젝트 루트에 생성/병합할 수 있다. 기존 `.dir-locals.el` 의 다른 항목은 보존된다.
+같은 매핑을 =.dir-locals.el= 로 영구히 남기려면 =M-x my/clang-format-write-dir-locals= 로 프로젝트 루트에 생성/병합할 수 있다. 기존 =.dir-locals.el= 의 다른 항목은 보존된다.
 
 *** tree-sitter
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (add-to-list 'major-mode-remap-alist '(c-mode . c-ts-mode))
   (add-to-list 'major-mode-remap-alist '(c++-mode . c++-ts-mode))
   (add-to-list 'major-mode-remap-alist
@@ -1143,7 +1151,7 @@ Shell 버퍼에서 ANSI 색상 코드와 진행 표시줄이 깨지지 않도록
 
 Flutter SDK 경로는 ~FLUTTER_ROOT~ 환경변수로 지정하거나, 아래 후보 경로 중 존재하는 첫 번째 위치를 자동으로 사용한다. 로컬 프로젝트에서는 발견한 SDK의 ~dart~ 를 사용하고, TRAMP 프로젝트에서는 원격 ~PATH~ 의 ~dart~ 를 사용한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (defcustom my/flutter-bin-dir
     (or (when-let* ((root (getenv "FLUTTER_ROOT")))
           (expand-file-name "bin" root))
@@ -1202,7 +1210,7 @@ Flutter SDK 경로는 ~FLUTTER_ROOT~ 환경변수로 지정하거나, 아래 후
 
 eglot 기반의 Rust 개발 환경을 설정한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (add-to-list 'major-mode-remap-alist '(rust-mode . rust-ts-mode))
   (add-to-list 'auto-mode-alist '("\\.rs\\'" . rust-ts-mode))
 
@@ -1302,7 +1310,7 @@ eglot 기반의 Rust 개발 환경을 설정한다.
 
 ** Typescript
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   ;; Auto-associate file extensions
   (add-to-list 'auto-mode-alist '("\\.ts\\'" . typescript-ts-mode))
   (add-to-list 'auto-mode-alist '("\\.tsx\\'" . tsx-ts-mode))
@@ -1317,17 +1325,9 @@ eglot 기반의 Rust 개발 환경을 설정한다.
   (use-package arduino-mode)
 #+end_src
 
-org-mode structure template에 python을 추가한다.
-
-#+begin_src emacs-lisp
-  (if (boundp 'org-structure-template-alist)
-      (add-to-list 'org-structure-template-alist '("p" . "src python")))
-#+end_src
-
-
 ** Emacs Lisp
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package elisp-mode
     :ensure nil
     :init
@@ -1344,7 +1344,6 @@ org-mode structure template에 python을 추가한다.
     :hook ((lisp-mode emacs-lisp-mode)))
 #+end_src
 
-
 ** Configurations for Qt5
 
 #+begin_src emacs-lisp
@@ -1358,32 +1357,29 @@ org-mode structure template에 python을 추가한다.
 
 ** Conf
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package conf-mode
-    :config 
+    :config
     (add-hook 'conf-mode-hook
               (lambda ()
                 (setq indent-line-function #'insert-tab
                       indent-tabs-mode     t))))
 #+end_src
 
-* Docker
+** Docker
 
 #+begin_src emacs-lisp
   (use-package dockerfile-mode
     :mode ("Dockerfile\\'" . dockerfile-mode))
-#+end_src
 
-#+begin_src emacs-lisp
   (use-package docker-compose-mode)
-#+end_src
 
-#+begin_src emacs-lisp
   (use-package docker
     :bind ("C-c d" . docker))
 #+end_src
 
-* graphviz-dot-mode
+** Graphviz
+
 #+begin_src emacs-lisp
   (use-package graphviz-dot-mode
     :mode ("\\.dot\\'" . graphviz-dot-mode)
@@ -1391,16 +1387,17 @@ org-mode structure template에 python을 추가한다.
     (autoload 'graphviz-dot-mode "graphviz-dot-mode" "graphviz-dot Editing Mode" t))
 #+end_src
 
-* gnuplot-mode
+** Gnuplot
+
 #+begin_src emacs-lisp
   (use-package gnuplot-mode
     :mode ("\\.plt\\'" . gnuplot-mode)
     :config (when-windows (setq gnuplot-program "c:/pkg/gnuplot/bin/gnuplot.exe")))
 #+end_src
 
-* markdown-mode
+* Markdown
 
-Markdown 문서 편집 시 [[https://jblevins.org/projects/markdown-mode/][markdown-mode]]를 사용한다. =gfm-mode= 는 같이 포함된 모드로 github flaved markdown을 의미한다.
+Markdown 문서 편집 시 [[https://jblevins.org/projects/markdown-mode/][markdown-mode]]를 사용한다. =gfm-mode= 는 같이 포함된 모드로 GitHub Flavored Markdown을 의미한다.
 
 미리보기 방법은 다음과 같다.
 - =C-c C-c p= : HTML로 변환해서 한 번 띄운다.
@@ -1993,10 +1990,12 @@ HTTP로 띄운 페이지는 로컬 파일을 링크할 수 없어서, 로컬 CSS
           "mdMermaidRender(document.getElementById('markdown-body'));"))
 #+end_src
 
-* [[http://jblevins.org/projects/deft/][Deft]]
+* Tools
+
+** [[http://jblevins.org/projects/deft/][Deft]]
+
 #+begin_src emacs-lisp
   (use-package deft
-    :ensure t
     :bind ("<f9>" . deft)
     :config (setq deft-extensions '("org" "md" "txt")
                   deft-directory "~/deft"
@@ -2004,11 +2003,11 @@ HTTP로 띄운 페이지는 로컬 파일을 링크할 수 없어서, 로컬 CSS
                   deft-text-mode 'org-mode))
 #+end_src
 
-* Gnus
+** Gnus
 
-#+begin_src elisp
-  ;;; Gnus configuration for Linux Kernel Mailing List
+Linux Kernel Mailing List(LKML)를 읽기 위한 Gnus 설정이다.
 
+#+begin_src emacs-lisp
   (use-package gnus
     :ensure nil
     :commands gnus
@@ -2151,15 +2150,13 @@ HTTP로 띄운 페이지는 로컬 파일을 링크할 수 없어서, 로컬 CSS
   (with-eval-after-load 'gnus
     (my/setup-gnus-directories)
     (message "Gnus LKML configuration loaded. Use C-c l to subscribe to LKML groups."))
-
 #+end_src
-* Tools
 
 ** Mail
 
 계정 정보(이메일 주소, 이름, maildir 경로 등)는 =mu4e-accounts.el= 에 별도 관리한다. 이 파일은 git에서 제외된다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (defun my/find-mu4e-load-path ()
     "Find mu4e elisp directory based on mu binary location."
     (when-let* ((mu-bin (executable-find "mu"))
@@ -2215,13 +2212,13 @@ HTTP로 띄운 페이지는 로컬 파일을 링크할 수 없어서, 로컬 CSS
         (setq message-sendmail-f-is-evil t))))
 #+end_src
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (add-to-list 'auto-mode-alist '("\\.eml\\'" . mail-mode))
 #+end_src
 
 Compose 시 org 문법으로 작성한 뒤 =C-c M-o= 를 누르면 text + HTML multipart 메일로 변환된다. 평소에는 plain text 그대로 보내면 된다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (use-package org-mime
     :after mu4e
     :config
@@ -2237,7 +2234,7 @@ Compose 시 org 문법으로 작성한 뒤 =C-c M-o= 를 누르면 text + HTML m
 
 doc-view는 기본 해상도(100) 변경이 필요함. Org Agenda 등 다른 버퍼가 doc-view 창을 빼앗지 않도록 =display-buffer-alist= 로 보호한다.
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (defun my/buffer-has-doc-view-p (window)
     "Return non-nil if WINDOW displays a doc-view buffer."
     (with-current-buffer (window-buffer window)
@@ -2266,11 +2263,10 @@ doc-view는 기본 해상도(100) 변경이 필요함. Org Agenda 등 다른 버
 
 다른 대안으로 [[https://github.com/vedang/pdf-tools][pdf-tools]]가 있다. 나중에 시도해보는 걸로.
 
-** Google Translater
+** Google Translate
 
 #+begin_src emacs-lisp
   (use-package google-translate
-    :ensure t
     :bind ("M-o t" . google-translate-at-point)
     ("M-o T" . google-translate-at-point-reverse)
     :custom
@@ -2282,7 +2278,6 @@ doc-view는 기본 해상도(100) 변경이 필요함. Org Agenda 등 다른 버
 
 #+begin_src emacs-lisp
   (use-package rfc-mode
-    :ensure t
     :commands rfc-mode
     :init (setq rfc-mode-directory (my/dropbox-expand "resources/rfc/")))
 #+end_src
@@ -2290,7 +2285,7 @@ doc-view는 기본 해상도(100) 변경이 필요함. Org Agenda 등 다른 버
 ** Claude CLI Integration
 
 Claude CLI를 Emacs와 통합하여 사용할 수 있는 기능들을 제공한다.
-우선, Cluade CLI가 우선 [[https://docs.anthropic.com/en/docs/claude-code/setup][설치]]되어 있어야 한다. Linux/macOS에서는 =libvterm= 이 시스템에 설치되어 있어야 한다. Ubuntu에서는 =sudo apt install libvterm-dev= 명령으로 설치할 수 있다. Windows에서는 vterm이 지원되지 않으므로 shell을 사용한다.
+우선 Claude CLI가 [[https://docs.anthropic.com/en/docs/claude-code/setup][설치]]되어 있어야 한다. Linux/macOS에서는 =libvterm= 이 시스템에 설치되어 있어야 한다. Ubuntu에서는 =sudo apt install libvterm-dev= 명령으로 설치할 수 있다. Windows에서는 vterm이 지원되지 않으므로 shell을 사용한다.
 
 #+begin_src emacs-lisp
   ;; vterm 패키지 설정 (Claude CLI 대화형 세션용) - Windows 제외
@@ -2440,7 +2435,7 @@ Handles embedded single quotes by replacing ' with '\"'\"'."
   (global-set-key (kbd "C-c A p") 'claude-project)     ; C-c A p: project session
 #+end_src
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   ;; claude-code-ide requires vterm which is not supported on Windows
   (unless (eq system-type 'windows-nt)
     (use-package claude-code-ide
@@ -2450,7 +2445,7 @@ Handles embedded single quotes by replacing ' with '\"'\"'."
       (claude-code-ide-emacs-tools-setup))) ; Optionally enable Emacs MCP tools
 #+end_src
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   ;; ai-code requires vterm which is not supported on Windows
   (unless (eq system-type 'windows-nt)
     (use-package ai-code
@@ -2495,7 +2490,7 @@ Handles embedded single quotes by replacing ' with '\"'\"'."
 
 ** htop frame
 
-#+begin_src elisp
+#+begin_src emacs-lisp
   (defun my/htop-side-window ()
     "Open htop in vterm in a side window."
     (interactive)
