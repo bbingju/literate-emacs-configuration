@@ -471,5 +471,46 @@ Blocks under COMMENT headings are excluded."
       (call-interactively #'my/vterm-send-escape)
       (should (equal sent '(("<escape>")))))))
 
+(ert-deftest test-readme/graphical-font-priority-and-hangul-fallback ()
+  "Prefer Astigmo, then Atkinson, without changing Hangul or older fallbacks."
+  (test-readme-eval-defun 'my/first-available-font-family)
+  (test-readme-eval-defun 'my/setup-fonts)
+  (dolist (preferred '("Astigmo" "Atkinson Hyperlegible Mono" nil))
+    (let (default-face frame-font hangul-fonts)
+      (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _) t))
+                ((symbol-function 'font-spec) (lambda (&rest spec) spec))
+                ((symbol-function 'find-font)
+                 (lambda (spec &optional _)
+                   (let ((family (plist-get spec :family)))
+                     (or (equal family preferred)
+                         ;; Atkinson is also installed in the Astigmo case,
+                         ;; so that case proves the order.
+                         (and preferred (equal family "Atkinson Hyperlegible Mono"))
+                         (member family '("Cascadia Code PL" "D2Coding" "Noto Sans CJK KR"))))))
+                ((symbol-function 'set-face-attribute)
+                 (lambda (face _frame &rest attrs)
+                   (when (eq face 'default) (setq default-face attrs))))
+                ((symbol-function 'set-frame-font)
+                 (lambda (spec keep-size frames inhibit-customize)
+                   (setq frame-font (list spec keep-size frames inhibit-customize))))
+                ((symbol-function 'set-fontset-font)
+                 (lambda (_fontset _range spec)
+                   (push (plist-get spec :family) hangul-fonts))))
+        (let ((original-spacing (default-value 'line-spacing)))
+          (unwind-protect (my/setup-fonts)
+            (setq-default line-spacing original-spacing))))
+      (if preferred
+          (progn
+            (should (equal frame-font
+                           `((:family ,preferred :size 12.0 :width normal :weight normal)
+                             t nil t)))
+            (should-not default-face))
+        (should-not frame-font)
+        (should (equal default-face
+                       '(:family "Cascadia Code PL" :width condensed :weight semi-light
+                         :height 120))))
+      (should (member "D2Coding" hangul-fonts))
+      (should (member "Noto Sans CJK KR" hangul-fonts)))))
+
 (provide 'test-readme-structure)
 ;;; test-readme-structure.el ends here

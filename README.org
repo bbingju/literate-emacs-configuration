@@ -425,6 +425,7 @@ Hide =tool-bar= and =scroll-bar=.
 
 ** Font setting
 
+#+name: graphical-font-settings
 #+begin_src emacs-lisp
   (defun my/first-available-font-family (families &optional frame)
     "Return the first installed family in FAMILIES for FRAME."
@@ -437,7 +438,8 @@ Hide =tool-bar= and =scroll-bar=.
     (when (display-graphic-p frame)
       (with-selected-frame (or frame (selected-frame))
         (let ((latin (my/first-available-font-family
-                      '("Cascadia Code PL" "Cascadia Mono" "D2Coding"
+                      '("Astigmo" "Atkinson Hyperlegible Mono"
+                        "Cascadia Code PL" "Cascadia Mono" "D2Coding"
                         "Menlo" "Consolas" "DejaVu Sans Mono") frame))
               (hangul-code (my/first-available-font-family
                             '("D2Coding" "Noto Sans Mono CJK KR"
@@ -446,8 +448,13 @@ Hide =tool-bar= and =scroll-bar=.
                           '("Noto Sans CJK KR" "함초롬돋움"
                             "Apple SD Gothic Neo" "Malgun Gothic") frame)))
           (when latin
-            (set-face-attribute 'default nil :family latin
-                                :width 'condensed :weight 'semi-light :height 120))
+            ;; Set a complete font spec so the old font's foundry cannot win.
+            (if (member latin '("Astigmo" "Atkinson Hyperlegible Mono"))
+                (set-frame-font (font-spec :family latin :size 12.0
+                                           :width 'normal :weight 'normal)
+                                t nil t)
+              (set-face-attribute 'default nil :family latin
+                                  :width 'condensed :weight 'semi-light :height 120)))
           (when hangul-code
             (let ((font (font-spec :family hangul-code)))
               (set-fontset-font t '(#X1200 . #Xa95f) font)
