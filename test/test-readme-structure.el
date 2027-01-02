@@ -12,6 +12,37 @@
 (require 'test-helper)
 
 (defvar my/flutter-bin-dir nil)
+(defvar ghostel-environment)
+(defvar server-name)
+
+(defun test-readme--walk-form (form predicate)
+  "Throw `found' with the first cons in FORM that satisfies PREDICATE."
+  (when (consp form)
+    (when (funcall predicate form)
+      (throw 'found form))
+    (while (consp form)
+      (test-readme--walk-form (car form) predicate)
+      (setq form (cdr form)))))
+
+(defun test-readme-find-form (predicate)
+  "Return the first form in README.org's elisp blocks satisfying PREDICATE.
+Nested forms are searched too.  Return nil when nothing matches."
+  (catch 'found
+    (with-temp-buffer
+      (insert-file-contents test-readme-file)
+      (org-mode)
+      (org-element-map (org-element-parse-buffer) 'src-block
+        (lambda (block)
+          (when (member (org-element-property :language block)
+                        '("emacs-lisp" "elisp"))
+            (with-temp-buffer
+              (insert (org-element-property :value block))
+              (goto-char (point-min))
+              (condition-case nil
+                  (while t
+                    (test-readme--walk-form (read (current-buffer)) predicate))
+                (end-of-file nil)))))))
+    nil))
 
 (ert-deftest test-readme/file-exists ()
   "README.org exists."
@@ -446,6 +477,33 @@ Blocks under COMMENT headings are excluded."
                (lambda (&rest args) (push args sent))))
       (call-interactively #'my/vterm-send-escape)
       (should (equal sent '(("<escape>")))))))
+
+(ert-deftest test-readme/claude-code-ide-uses-ghostel-backend ()
+  "Run claude-code-ide sessions in ghostel, and declare the ghostel package."
+  (let ((ide (test-readme-find-form
+              (lambda (form)
+                (and (eq (car form) 'use-package)
+                     (eq (cadr form) 'claude-code-ide))))))
+    (should ide)
+    (should (member '(claude-code-ide-terminal-backend 'ghostel)
+                    (cdr (memq :custom ide)))))
+  (should (test-readme-find-form
+           (lambda (form)
+             (and (eq (car form) 'use-package)
+                  (eq (cadr form) 'ghostel))))))
+
+(ert-deftest test-readme/ghostel-sessions-edit-prompts-in-this-emacs ()
+  "Point ghostel sessions at emacsclient and this instance's server socket."
+  (let ((form (test-readme-find-form
+               (lambda (form)
+                 (and (eq (car form) 'with-eval-after-load)
+                      (equal (cadr form) ''ghostel)))))
+        (ghostel-environment nil)
+        (server-name "emacs-test"))
+    (should form)
+    (eval (cons 'progn (cddr form)) t)
+    (should (member "EDITOR=emacsclient" ghostel-environment))
+    (should (member "EMACS_SOCKET_NAME=emacs-test" ghostel-environment))))
 
 (ert-deftest test-readme/graphical-font-priority-and-hangul-fallback ()
   "Prefer Astigmo, then Atkinson, without changing Hangul or older fallbacks."

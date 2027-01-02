@@ -1787,6 +1787,19 @@ vterm 입력 모드에서 GUI의 =Esc= 또는 =C-c e= 를 누르면 실행 중�
     (define-key vterm-mode-map (kbd "C-c e") #'my/vterm-send-escape))
 #+end_src
 
+** ghostel
+
+[[https://github.com/dakra/ghostel][ghostel]]은 Ghostty의 VT 엔진(libghostty-vt)을 쓰는 터미널 에뮬레이터다. vterm은 Claude Code TUI의 화면 재렌더링에서 스크롤백이 깨지기 쉬워서, claude-code-ide의 터미널 백엔드로는 ghostel을 쓴다. =C-c t= 로 여는 일반 셸은 그대로 vterm이다. 네이티브 모듈은 처음 실행할 때 미리 빌드된 바이너리를 내려받을지 묻는다.
+
+ghostel은 =Esc= 와 =C-g= 를 터미널로 바로 전달하므로 vterm처럼 별도의 키 설정이 필요 없다.
+
+#+begin_src emacs-lisp
+  ;; Loaded on demand by claude-code-ide when it starts a session.
+  (unless (eq system-type 'windows-nt)
+    (use-package ghostel
+      :defer t))
+#+end_src
+
 ** Claude CLI Integration
 
 Claude CLI를 Emacs와 통합하여 사용할 수 있는 기능들을 제공한다.
@@ -1933,17 +1946,22 @@ Handles embedded single quotes by replacing ' with '\"'\"'."
 #+end_src
 
 #+begin_src emacs-lisp
-  ;; claude-code-ide requires vterm which is not supported on Windows
+  ;; claude-code-ide runs Claude in a terminal buffer; Windows uses the
+  ;; Windows Terminal launcher above instead.
   (unless (eq system-type 'windows-nt)
     (use-package claude-code-ide
       :vc (:url "https://github.com/manzaltu/claude-code-ide.el" :rev :newest)
       :bind ("C-c C-'" . claude-code-ide-menu)
+      :custom
+      ;; ghostel renders Claude Code's TUI with less flicker and fewer
+      ;; scrollback glitches than the default vterm backend.
+      (claude-code-ide-terminal-backend 'ghostel)
       :config
       (claude-code-ide-emacs-tools-setup))) ; Optionally enable Emacs MCP tools
 #+end_src
 
 #+begin_src emacs-lisp
-  ;; ai-code requires vterm which is not supported on Windows
+  ;; ai-code drives claude-code-ide, which is not set up on Windows
   (unless (eq system-type 'windows-nt)
     (use-package ai-code
       :bind ("C-c i" . ai-code-menu)
@@ -1958,13 +1976,14 @@ Handles embedded single quotes by replacing ' with '\"'\"'."
         (ai-code-magit-setup-transients))))
 #+end_src
 
-장문의 프롬프트는 Claude Code의 외부 에디터 기능을 이용해 Emacs 버퍼에서 작성할 수 있다. Claude Code 입력창에서 =Ctrl+G= 를 누르면 작성 중인 프롬프트가 =$EDITOR= 로 열리는데, ~EDITOR=emacsclient~ 로 설정해 두면 현재 Emacs 세션 안에 버퍼가 열린다. 편집을 마치고 =C-x #= (=server-edit=)을 누르면 내용이 다시 Claude Code 입력창으로 돌아간다. 단, vterm은 기본적으로 =C-g= 를 가로채므로(=vterm-keymap-exceptions= 참고) vterm 안에서는 =C-c C-g= 로 입력해야 한다. =C-c C-g= 는 =vterm--self-insert= 에 바인딩되어 있어 마지막 키인 =C-g= 를 터미널에 그대로 전달한다. 참고로 =C-q= (=vterm-send-next-key=)는 =read-event= 로 다음 키를 읽는데, =read-event= 는 =C-g= 를 입력으로 읽지 않고 즉시 quit을 발생시키므로 =C-g= 전달 용도로는 사용할 수 없다.
+장문의 프롬프트는 Claude Code의 외부 에디터 기능을 이용해 Emacs 버퍼에서 작성할 수 있다. Claude Code 입력창에서 =Ctrl+G= 를 누르면 작성 중인 프롬프트가 =$EDITOR= 로 열리는데, ~EDITOR=emacsclient~ 로 설정해 두면 현재 Emacs 세션 안에 버퍼가 열린다. 편집을 마치고 =C-x #= (=server-edit=)을 누르면 내용이 다시 Claude Code 입력창으로 돌아간다. 단, vterm은 기본적으로 =C-g= 를 가로채므로(=vterm-keymap-exceptions= 참고) vterm 안에서는 =C-c C-g= 로 입력해야 한다. =C-c C-g= 는 =vterm--self-insert= 에 바인딩되어 있어 마지막 키인 =C-g= 를 터미널에 그대로 전달한다. 참고로 =C-q= (=vterm-send-next-key=)는 =read-event= 로 다음 키를 읽는데, =read-event= 는 =C-g= 를 입력으로 읽지 않고 즉시 quit을 발생시키므로 =C-g= 전달 용도로는 사용할 수 없다. claude-code-ide가 쓰는 ghostel 버퍼에서는 =C-g= 가 =ghostel-send-C-g= 에 바인딩되어 있어 그냥 =C-g= 를 누르면 된다.
 
-한 가지 주의할 점: =emacsclient= 는 부모 프로세스가 아니라 서버 소켓 이름으로 접속하므로, 여러 Emacs 인스턴스가 떠 있으면 기본 이름(=server=)의 소켓을 먼저 차지한 인스턴스에 버퍼가 열린다. 아래 설정은 인스턴스마다 PID 기반의 고유한 서버 이름을 사용하고 vterm에 ~EMACS_SOCKET_NAME~ 환경변수를 넘겨서, 항상 해당 vterm을 띄운 바로 그 Emacs에 버퍼가 열리도록 한다.
+한 가지 주의할 점: =emacsclient= 는 부모 프로세스가 아니라 서버 소켓 이름으로 접속하므로, 여러 Emacs 인스턴스가 떠 있으면 기본 이름(=server=)의 소켓을 먼저 차지한 인스턴스에 버퍼가 열린다. 아래 설정은 인스턴스마다 PID 기반의 고유한 서버 이름을 사용하고 vterm과 ghostel에 ~EMACS_SOCKET_NAME~ 환경변수를 넘겨서, 항상 해당 터미널을 띄운 바로 그 Emacs에 버퍼가 열리도록 한다.
 
 #+begin_src emacs-lisp
   ;; Compose long Claude Code prompts in an Emacs buffer via Ctrl+G
-  ;; (press C-c C-g inside vterm to pass C-g through to the terminal).
+  ;; (C-g in a ghostel buffer; C-c C-g inside vterm, which otherwise
+  ;; keeps C-g for Emacs).
   ;; Claude Code opens the in-progress prompt in $EDITOR; with
   ;; emacsclient it opens a buffer in this Emacs session.  Finish with
   ;; C-x # (server-edit) to send the text back to the Claude prompt.
@@ -1972,16 +1991,20 @@ Handles embedded single quotes by replacing ' with '\"'\"'."
     ;; Use a per-process server name so that each Emacs instance runs
     ;; its own server.  With the default name only the first instance
     ;; owns the socket, and emacsclient would open buffers there
-    ;; instead of in the Emacs hosting the vterm.
+    ;; instead of in the Emacs hosting the terminal.
     (require 'server)
     (setq server-name (format "emacs-%d" (emacs-pid)))
     (unless (server-running-p)
       (server-start))
-    ;; Make new vterm sessions use emacsclient as their editor,
-    ;; connected to this instance's server socket.
+    ;; Make new vterm and ghostel sessions use emacsclient as their
+    ;; editor, connected to this instance's server socket.
     (with-eval-after-load 'vterm
       (add-to-list 'vterm-environment "EDITOR=emacsclient")
       (add-to-list 'vterm-environment
+                   (format "EMACS_SOCKET_NAME=%s" server-name)))
+    (with-eval-after-load 'ghostel
+      (add-to-list 'ghostel-environment "EDITOR=emacsclient")
+      (add-to-list 'ghostel-environment
                    (format "EMACS_SOCKET_NAME=%s" server-name))))
 #+end_src
 
