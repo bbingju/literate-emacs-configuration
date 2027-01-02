@@ -11,13 +11,8 @@
 (require 'org)
 (require 'org-fold nil t)
 
-;; Define the function under test (from README.org)
-(defun my/ediff-expand-org-buffer ()
-  "Expand all org headings in current buffer for ediff.
-Widen first so headings outside a narrowed region are also unfolded."
-  (when (derived-mode-p 'org-mode)
-    (widen)
-    (org-fold-show-all)))
+;; Evaluate the function under test out of README.org.
+(test-readme-eval-defun 'my/ediff-expand-org-buffer)
 
 (ert-deftest test-ediff-org/basic-fold-unfold ()
   "Folded org headings are expanded after calling the function."

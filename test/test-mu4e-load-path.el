@@ -11,15 +11,9 @@
 (require 'cl-lib)
 
 ;; ---------- Define function under test ----------
+;; Evaluated out of README.org.
 
-(defun my/find-mu4e-load-path ()
-  "Find mu4e elisp directory based on mu binary location."
-  (when-let* ((mu-bin (executable-find "mu"))
-              (mu-prefix (file-name-directory
-                          (directory-file-name
-                           (file-name-directory mu-bin)))))
-    (car (file-expand-wildcards
-          (expand-file-name "share/emacs/site-lisp/*/mu4e*" mu-prefix)))))
+(test-readme-eval-defun 'my/find-mu4e-load-path)
 
 ;; ============================================================
 ;; Tests: my/find-mu4e-load-path

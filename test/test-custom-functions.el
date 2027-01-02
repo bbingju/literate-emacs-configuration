@@ -11,46 +11,13 @@
 (require 'test-helper)
 
 ;; ---------- Define functions under test ----------
-;; Copied from README.org so tests run without loading the full config.
-
-(defmacro when-linux (&rest body)
-  "Execute BODY only on GNU/Linux systems."
-  `(when (eq system-type 'gnu/linux) ,@body))
-
-(defmacro when-windows (&rest body)
-  "Execute BODY only on Windows systems."
-  `(when (eq system-type 'windows-nt) ,@body))
-
-(defmacro when-mac (&rest body)
-  "Execute BODY only on macOS systems."
-  `(when (eq system-type 'darwin) ,@body))
-
-(defmacro func-ignore (fnc)
-  "Return function that ignore its arguments and invokes FNC"
-  `(lambda (&rest _rest)
-     (funcall ,fnc)))
-
-(defun my/shell-quote (str)
-  "Quote STR for safe use in POSIX shell single-quoted strings.
-Handles embedded single quotes by replacing ' with '\"'\"'."
-  (concat "'" (replace-regexp-in-string "'" "'\"'\"'" str) "'"))
-
-(defun unfill-region (beg end)
-  "Unfill the region, joining text paragraphs into a single
-logical line."
-  (interactive "*r")
-  (let ((fill-column (point-max)))
-    (fill-region beg end)))
+;; Evaluated out of README.org so the tests run without loading the full config.
 
 (defvar my/dropbox-path nil)
 
-(defun my/dropbox-expand (path)
-  "Expand PATH relative to `my/dropbox-path'."
-  (expand-file-name path my/dropbox-path))
-
-(defun my/org-expand (path)
-  "Expand PATH relative to `org-directory'."
-  (expand-file-name path org-directory))
+(dolist (name '(when-linux when-windows when-mac my/shell-quote unfill-region
+                my/dropbox-expand my/org-expand))
+  (test-readme-eval-defun name))
 
 ;; ============================================================
 ;; Tests: my/shell-quote
@@ -84,27 +51,6 @@ logical line."
 (ert-deftest test-custom/shell-quote-special-chars ()
   "Shell special characters are safely quoted."
   (should (equal (my/shell-quote "$(rm -rf /)") "'$(rm -rf /)'")))
-
-;; ============================================================
-;; Tests: func-ignore
-;; ============================================================
-
-(ert-deftest test-custom/func-ignore-calls-function ()
-  "Returned lambda calls the original function."
-  (let ((called nil))
-    (funcall (func-ignore (lambda () (setq called t))))
-    (should called)))
-
-(ert-deftest test-custom/func-ignore-returns-value ()
-  "Returned lambda propagates the return value."
-  (should (equal 42 (funcall (func-ignore (lambda () 42))))))
-
-(ert-deftest test-custom/func-ignore-ignores-args ()
-  "Extra arguments are ignored without error."
-  (let ((called nil))
-    (funcall (func-ignore (lambda () (setq called t)))
-             :arg1 :arg2 :arg3)
-    (should called)))
 
 ;; ============================================================
 ;; Tests: unfill-region
